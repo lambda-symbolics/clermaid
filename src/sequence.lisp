@@ -36,12 +36,15 @@
   "Return the participant in PARTICIPANTS whose ID is ID, or NIL."
   (find id participants :key #'sequence-participant-id :test #'string=))
 
+(defun sequence--id-character-p (character)
+  "Return true for a character allowed within a participant ID."
+  (or (alphanumericp character) (char= character #\_) (char= character #\-)))
+
 (defun sequence--validate-id (id)
   "Reject syntax extensions rather than interpreting them as participant names."
   (unless (and (plusp (length id))
                (or (alphanumericp (char id 0)) (char= (char id 0) #\_))
-               (every (lambda (character)
-                        (or (alphanumericp character) (find character "_-"))) id))
+               (every #'sequence--id-character-p id))
     (sequence--fail 'unsupported-syntax "Participant IDs must contain letters, digits, underscores, or hyphens.")))
 
 (defun sequence--ensure (participants id &key label kind)
@@ -59,13 +62,24 @@
                 participants)))))
 
 (defun sequence--arrow-at (line limit)
-  "Return the earliest arrow token in LINE before LIMIT as (INDEX . TOKEN), or NIL."
-  (let ((tokens '("-->>" "->>" "-->" "->" "--x" "-x" "--)" "-)")))
-    (loop with best = nil
-          for token in tokens
-          for at = (search token line :end2 limit :test #'char=)
-          when (and at (or (null best) (< at (first best)))) do (setf best (cons at token))
-          finally (return best))))
+  "Find the first arrow with a possible target, preserving malformed input diagnostics."
+  ;; A source ID can contain -x. Locate the final run of ID characters once
+  ;; rather than rescanning the target for each such occurrence.
+  (let* ((space        '(#\Space #\Tab #\Return))
+         (last         (position-if-not (lambda (c) (member c space)) line :end limit :from-end t))
+         (end          (if last (1+ last) 0))
+         (target-start (1+ (or (position-if-not #'sequence--id-character-p line
+                                                :end end :from-end t) -1)))
+         (first-match  nil))
+    (loop for i below end when (char= (char line i) #\-) do
+      (dolist (token '("-->>" "->>" "-->" "->" "--x" "-x" "--)" "-)"))
+        (let ((after (+ i (length token))))
+          (when (and (<= after end) (string= token line :start2 i :end2 after))
+            (unless first-match (setf first-match (cons i token)))
+            (loop while (and (< after end) (member (char line after) space)) do (incf after))
+            (when (and (<= target-start after) (< after end) (char/= (char line after) #\-))
+              (return-from sequence--arrow-at (cons i token)))))))
+    first-match))
 
 (defun sequence--split-arrow (line)
   "Return the source, target, arrow token, and label of the message LINE as four values."
