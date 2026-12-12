@@ -44,20 +44,19 @@
                         (or (alphanumericp character) (find character "_-"))) id))
     (sequence--fail 'unsupported-syntax "Participant IDs must contain letters, digits, underscores, or hyphens.")))
 
-(defun sequence--ensure (participants id counter &key label kind)
-  "Return PARTICIPANTS with a participant for ID, and that participant as a second value.
-
-A new participant takes order COUNTER. LABEL and KIND replace the stored values
-when given."
+(defun sequence--ensure (participants id &key label kind)
+  "Update ID in reverse encounter order PARTICIPANTS, or prepend a new participant."
   (sequence--validate-id id)
   (let ((p (sequence--find participants id)))
     (if p
         (progn
           (when label (setf (sequence-participant-label p) label))
           (when kind (setf (sequence-participant-kind p) kind))
-          (values participants p))
-        (let ((p (make-sequence-participant id (or label id) (or kind :participant) counter)))
-          (values (append participants (list p)) p)))))
+          participants)
+        (let ((order (length participants)))
+          (check-diagram-size (1+ order) 0)
+          (cons (make-sequence-participant id (or label id) (or kind :participant) order)
+                participants)))))
 
 (defun sequence--arrow-at (line limit)
   "Return the earliest arrow token in LINE before LIMIT as (INDEX . TOKEN), or NIL."
@@ -123,10 +122,10 @@ when given."
 
 (defun sequence--parse (source)
   "Parse SOURCE into a sequence diagram, checking fragment nesting and size limits."
-  (let ((participants nil) (events nil) (stack nil) (order 0) (line-no 0) (header nil))
+  (let ((participants nil) (events nil) (stack nil) (event-count 0) (line-no 0) (header nil))
     (dolist (raw (source-lines source))
       (incf line-no)
-      (let ((line (sequence--trim raw)))
+      (let ((line (sequence--trim raw)) (previous-events events))
         (cond
           ((or (zerop (length line)) (text-prefix-p "%%" line) (text-prefix-p "//" line))
            nil)
@@ -139,8 +138,7 @@ when given."
           ((or (text-prefix-p "participant " line) (text-prefix-p "actor " line))
            (multiple-value-bind (id label kind) (sequence--parse-declaration line)
              (when (zerop (length id)) (sequence--fail 'invalid-diagram "Empty participant ID." line-no))
-             (multiple-value-bind (new p) (sequence--ensure participants id order :label label :kind kind)
-               (setf participants new) (unless (sequence-participant-order p) (setf (sequence-participant-order p) order)))))
+             (setf participants (sequence--ensure participants id :label label :kind kind))))
           ((or (text-prefix-p "Note " line) (text-prefix-p "note " line))
            (multiple-value-bind (side who text) (sequence--parse-note line)
              (let ((ids (mapcar #'sequence--trim (uiop:split-string who :separator ","))))
@@ -148,8 +146,7 @@ when given."
                              (if (eq side :over) (<= 1 (length ids) 2) (= 1 (length ids))))
                   (sequence--fail 'invalid-diagram "A note needs one participant, or two for over." line-no))
                (dolist (id ids)
-                 (multiple-value-bind (new p) (sequence--ensure participants id order)
-                   (declare (ignore p)) (setf participants new) (incf order)))
+                 (setf participants (sequence--ensure participants id)))
                (push (make-sequence-event :note :from (first ids) :to ids :label text :side side :depth (length stack)) events))))
           ((member (string-downcase (subseq line 0 (or (position #\Space line) (length line)))) '("loop" "alt" "opt") :test #'string=)
            (let* ((space (position #\Space line)) (type (string-downcase (subseq line 0 (or space (length line)))))
@@ -174,14 +171,14 @@ when given."
           (t
            (multiple-value-bind (from to arrow label) (sequence--split-arrow line)
              (dolist (id (list from to))
-               (multiple-value-bind (new p) (sequence--ensure participants id order)
-                 (declare (ignore p)) (setf participants new) (incf order)))
-             (push (make-sequence-event :message :from from :to to :arrow arrow :label label :depth (length stack)) events))))))
+               (setf participants (sequence--ensure participants id)))
+             (push (make-sequence-event :message :from from :to to :arrow arrow :label label :depth (length stack)) events))))
+        (unless (eq events previous-events)
+          (check-diagram-size 0 (incf event-count)))))
     (unless header (sequence--fail 'invalid-diagram "Empty sequence diagram."))
     (when stack (sequence--fail 'invalid-diagram "Unclosed sequence fragment."))
     (unless participants (sequence--fail 'invalid-diagram "Sequence diagram has no participants."))
-    (check-diagram-size (length participants) (length events))
-    (make-instance 'sequence-diagram :participants participants :events (nreverse events))))
+    (make-instance 'sequence-diagram :participants (nreverse participants) :events (nreverse events))))
 
 (defmethod diagram-parse ((kind (eql :sequence)) source)
   "Parse SOURCE as a Mermaid sequence diagram."

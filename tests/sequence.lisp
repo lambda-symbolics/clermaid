@@ -60,6 +60,18 @@
         (ok (and (search "+" (nth (1+ self) rows) :start2 (+ a 4))
                  (char= #\| (char (nth (+ self 2) rows) (+ a 4)))
                  (search "<<" (nth (+ self 3) rows) :start2 a))))
+      (let* ((source (with-output-to-string (stream)
+                       (write-line "sequenceDiagram" stream)
+                       (dotimes (i 64) (format stream "actor A~d~%" i))
+                       (write-line "participant A0 as First" stream)
+                       (dotimes (i 128) (write-line "A0->A63: hello" stream))))
+             (diagram (diagram-parse :sequence source)))
+        (ok (= 64 (length (sequence-participants diagram))))
+        (ok (string= "First" (sequence-participant-label (first (sequence-participants diagram)))))
+        (ok (= 128 (length (sequence-events diagram))))
+        (dolist (extra '("actor A64" "A0->A63: extra" "Note over A0: extra"))
+          (ok (signals 'resource-limit-exceeded
+                       (lambda () (render-mermaid (format nil "~a~a~%bad suffix" source extra)))))))
       (ok (signals 'resource-limit-exceeded
                    (lambda () (let ((*maximum-source-length* 2))
                                 (diagram-parse :sequence "sequenceDiagram")))))
