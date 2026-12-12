@@ -27,6 +27,11 @@
         (check (eq (graph-node-shape (second (graph-nodes diagram))) :diamond))
         (check (string= (graph-edge-label (first (graph-edges diagram))) "go"))
         (check (string= (graph-edge-relation (second (graph-edges diagram))) "-.->")))
+      (let ((edge "A[\"%% text; more\"] --> B"))
+        (check (equal (render-mermaid (graph-test-source "flowchart LR" edge))
+                      (render-mermaid (graph-test-source "flowchart LR"
+                                                         "  %% disabled; X --> Y"
+                                                         "%% [ ( \"" edge "%% ]")))))
       (let ((diagram (diagram-parse :flowchart (graph-test-source "flowchart" "A-->B-->C"))))
         (check (eq (graph-direction diagram) :td))
         (check (= (length (graph-edges diagram)) 2)))

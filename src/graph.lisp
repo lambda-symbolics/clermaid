@@ -84,10 +84,17 @@
   (let ((result nil) (start 0) (quote nil) (escape nil) (square 0) (paren 0))
     (labels ((emit (end)
                (let ((s (trim-text (subseq source start end))))
-                 (unless (or (zerop (length s)) (text-prefix-p "%%" s)) (push s result)))))
+                 (unless (zerop (length s)) (push s result)))))
       (loop for i from 0 below (length source)
             for c = (char source i)
             do (cond
+                 ((and (= i start) (member c '(#\Space #\Tab #\Return)))
+                  (incf start))
+                 ((and (= i start) (char= c #\%) (< (1+ i) (length source))
+                       (char= (char source (1+ i)) #\%))
+                  ;; Ignore all punctuation through the physical end of the comment.
+                  (setf i (or (position #\Newline source :start i) (1- (length source)))
+                        start (1+ i)))
                  ((and quote escape)
                   (setf escape nil))
                  ((and quote (char= c #\\))
