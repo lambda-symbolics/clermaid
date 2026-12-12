@@ -32,6 +32,11 @@
                       (render-mermaid (graph-test-source "flowchart LR"
                                                          "  %% disabled; X --> Y"
                                                          "%% [ ( \"" edge "%% ]")))))
+      (check (equal (render-mermaid (graph-test-source "flowchart LR" "Foo-->Zoo-->Bar"))
+                    (render-mermaid (graph-test-source "flowchart LR" "Foo --> Zoo --> Bar"))))
+      (let ((diagram (diagram-parse :class (graph-test-source "classDiagram" "Foo o-- Bar"))))
+        (check (eq (graph-edge-kind (first (graph-edges diagram))) :aggregation)))
+      (check (fails (lambda () (render-mermaid (graph-test-source "erDiagram" "USER --> ORDER")))))
       (let ((diagram (diagram-parse :flowchart (graph-test-source "flowchart" "A-->B-->C"))))
         (check (eq (graph-direction diagram) :td))
         (check (= (length (graph-edges diagram)) 2)))

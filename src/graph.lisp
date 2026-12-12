@@ -216,17 +216,23 @@ default rectangle. A later explicit label replaces an implicit one."
   "Return the nodes TEXT declares, one for each part joined by &."
   (mapcar (lambda (part) (graph-node-spec part table order)) (graph-split-top text #\&)))
 
-(defparameter *graph-relations*
-  (append (loop for left in '("||" "|o" "}o" "}|")
-                append (loop for line in '("--" "..")
-                             append (loop for right in '("||" "o|" "o{" "|{")
-                                          collect (concatenate 'string left line right))))
-          '("<|--" "--|>" "*--" "o--" "..>" "--.." "-.->" "-.-" "-->" "---"))
-  "The relation tokens of flowchart, class, and ER statements, tried in this order at each position.")
+(defparameter *graph-er-relations*
+  (loop for left in '("||" "|o" "}o" "}|")
+        append (loop for line in '("--" "..")
+                     append (loop for right in '("||" "o|" "o{" "|{")
+                                  collect (concatenate 'string left line right))))
+  "ER relations with both cardinalities and a line style.")
 
-(defun graph-relation-at (text)
-  "Return the first relation outside quoted or bracketed node labels."
-  (let ((quote nil) (escape nil) (nesting 0))
+(defun graph-relation-at (text family)
+  "Return the first FAMILY relation outside quoted or bracketed node labels."
+  (let ((relations (ecase family
+                     ((:flowchart :graph)
+                      '("-.->" "-.-" "-->" "---"))
+                     (:class
+                      '("<|--" "--|>" "*--" "o--" "..>" "--.." "-->" "---"))
+                     (:er
+                      *graph-er-relations*)))
+        (quote nil) (escape nil) (nesting 0))
     (loop for i below (length text) for character = (char text i)
           do (cond
                (escape
@@ -237,7 +243,7 @@ default rectangle. A later explicit label replaces an implicit one."
                 (setf quote (not quote)))
                ((not quote)
                 (when (zerop nesting)
-                  (dolist (relation *graph-relations*)
+                  (dolist (relation relations)
                     (let ((end (+ i (length relation))))
                       (when (and (<= end (length text))
                                  (string= relation text :start2 i :end2 end))
@@ -261,17 +267,15 @@ default rectangle. A later explicit label replaces an implicit one."
              (statement             (if (consp entry) (rest entry) entry))
              (cursor                statement))
         (loop
-          (multiple-value-bind (at relation) (graph-relation-at cursor)
+          (multiple-value-bind (at relation) (graph-relation-at cursor family)
             (if (null at)
                 (progn (graph-node-group cursor table order) (return))
                 (let ((left (graph-node-group (subseq cursor 0 at) table order)) (right (subseq cursor (+ at (length relation)))) (label nil))
                   (when (and (plusp (length right)) (char= (char right 0) #\|))
                     (let ((end (position #\| right :start 1))) (unless end (graph-fail 'invalid-diagram "Unclosed edge label.")) (setf label (trim-text (subseq right 1 end)) right (trim-text (subseq right (1+ end))))))
-                  (multiple-value-bind (next ignored) (graph-relation-at right)
+                  (multiple-value-bind (next ignored) (graph-relation-at right family)
                     (declare (ignore ignored))
                     (let ((right-nodes (graph-node-group (if next (subseq right 0 next) right) table order)))
-                      (unless (member relation '("-->" "---" "-.->" "-.-") :test #'string=)
-                        (graph-fail 'unsupported-syntax "Unsupported flowchart relation."))
                       (dolist (from left)
                         (dolist (to right-nodes)
                           (when (>= (length edges) *maximum-edges*)
@@ -381,7 +385,7 @@ default rectangle. A later explicit label replaces an implicit one."
          (push statement (graph-node-members current)))
         ((or (and (eq family :class) (text-prefix-p "class " statement))
              (and (eq family :er) (position #\{ statement)
-                  (null (nth-value 0 (graph-relation-at statement)))))
+                  (null (graph-relation-at statement family))))
          (let* ((declaration (if (eq family :class) (subseq statement 6) statement))
                 (brace       (position #\{ declaration))
                 (node        (graph-node-spec (if brace (subseq declaration 0 brace) declaration) table order)))
@@ -390,7 +394,7 @@ default rectangle. A later explicit label replaces an implicit one."
                (graph-fail 'unsupported-syntax "Member blocks require a separate closing brace."))
              (setf current node))))
         (t
-         (multiple-value-bind (at relation) (graph-relation-at statement)
+         (multiple-value-bind (at relation) (graph-relation-at statement family)
            (unless at (graph-fail 'unsupported-syntax (format nil "Unsupported entity syntax ~a." statement)))
            (let* ((left  (trim-text (subseq statement 0 at)))
                   (right (trim-text (subseq statement (+ at (length relation)))))
